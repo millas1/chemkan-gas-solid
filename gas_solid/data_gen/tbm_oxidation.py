@@ -11,7 +11,7 @@ M_C = 0.012            # kg/mol
 
 settings = {
     # parameter ranges
-    "T_range" : (300, 3000),          #K
+    "T_range" : (600, 3000),          #K
     "P_range" : (0.1e5, 10e5),            #Pa (0.1-10) bar
     "U_range" : (0.1, 150),           #m/s
     "x_o2_range" : (0.05, 0.30),    #mole fraction o2, rest n2
@@ -19,8 +19,13 @@ settings = {
 
     # fixed values
     "d_p": 0.01,                        # m, particle diameter. ASSUMPTION
-    "d_pore": 1e-6,                     # m, pore diameter for Knudsen diffusion. ASSUMPTION
-    "rho_coke": 1000.0,                 # kg/m3, coke density. ASSUMPTION
+    "d_pore": 500e-9,                   # m, mean pore size 
+    "rho_coke": 1200.0,                 # kg/m3, coke density 
+    "porosity": 0.30,                   # particle porosity 
+    "tortuosity": 5.0,                  # pore tortuosity
+    "cp_coke": 1300.0,                  # J/(kg K), heat capacity. ASSUMPTION
+    "emissivity": 0.9,                  # ASSUMPTION
+    "T_p0": 300.0,                      # K, initial particle temperature
  
     # oxidation kinetics C + O2 -> CO2
     "A_ox": 4.8e9,                      # A 
@@ -57,8 +62,9 @@ def pores(T, P, x_O2, D_O2, settings):
     # Knudsen diffusion
     D_K = settings["d_pore"] / 3 * np.sqrt((8*R*T) / (np.pi*M_O2))
 
-    # Effective diffusion
-    D_eff = 1 / ((1/D_K) + (1/D_O2))
+    # Effective diffusion: Knudsen and bulk in series, reduced by the pore structure
+    # (only the porosity share of the volume is open, and the paths are tortuous)
+    D_eff = settings["porosity"] / settings["tortuosity"] / ((1/D_K) + (1/D_O2))
 
     # Rate constant (per m3 of particle). 
     # convert to mol units, so it fits c in mol/m3 everywhere else: factor 1000^(1-n)
