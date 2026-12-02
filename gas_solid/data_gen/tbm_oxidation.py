@@ -218,45 +218,46 @@ def generate(n, rng, tau, settings, label):
 
     conditions = sample_conditions(n, rng, settings)
 
-    # one trajectory per particle
-    states = np.empty((n, len(tau), 3))     # (particles, time points, 3 states)
+    states = np.empty((n, len(tau), 4))     # (particles, time points, 4: X_C, O2_in, CO2_out, T_p)
     t_refs = np.empty(n)                    # each particle's time unit
-    ratios = np.empty(n)                    # NEW: moles of gas / moles of carbon
 
     for i in range(n):
-        T, P, x_O2_0, U, alpha = conditions[i]
-        states[i], t_refs[i] = simulate(T, P, x_O2_0, U, alpha, tau, settings)
-        n_gas, n_C0 = amounts(T, P, alpha, settings)
-        ratios[i] = n_gas / n_C0
-        print(f"{label} {i + 1}/{n}  T = {T:.0f} K  t_ref = {t_refs[i]:.2e} s")
+        T_gas, P, x_O2, U, alpha = conditions[i]
+        states[i], t_refs[i] = simulate(T_gas, P, x_O2, U, alpha, tau, settings)
+        print(f"{label} {i + 1}/{n}  T_gas = {T_gas:.0f} K  t_ref = {t_refs[i]:.2e} s")
 
-    return conditions, states, t_refs, ratios              # NEW: also return ratios
+    return conditions, states, t_refs
 
 # --- generate the dataset ---
 rng = np.random.default_rng(0)               # fixed seed: same data every run
-tau = np.linspace(0, 5, 50)                  # dimensionless time grid
 
-cond_train, states_train, tref_train, ratio_train = generate(40, rng, tau, settings, "train")
-cond_test, states_test, tref_test, ratio_test = generate(10, rng, tau, settings, "test")
+# dimensionless time grid: dense at the start (heating), coarser later (burning)
+tau = np.concatenate([np.linspace(0, 0.2, 20, endpoint=False),
+                      np.linspace(0.2, 1.5, 30)])
 
-# --- save in the format train.py reads ---
-out = Path("gas_solid/data/generated/tbm_oxidation_v1.npz")
-out.parent.mkdir(parents=True, exist_ok=True) 
+cond_train, states_train, tref_train = generate(40, rng, tau, settings, "train")
+cond_test, states_test, tref_test = generate(10, rng, tau, settings, "test")
+
+# --- save ---
+out = Path("gas_solid/data/generated/tbm_oxidation_v2.npz")
+out.parent.mkdir(parents=True, exist_ok=True)
 
 np.savez(
     out,
-    # the five arrays train.py needs
     t=tau,
-    train_states=states_train,
-    test_states=states_test,
-    train_T=cond_train[:, 0],                    # column 0 = temperature
+    # what ChemKAN predicts: X_C, O2 taken in, CO2 released (columns 0-2)
+    train_states=states_train[:, :, :3],
+    test_states=states_test[:, :, :3],
+    # gas temperature, one per particle (column 0 of the conditions)
+    train_T=cond_train[:, 0],
     test_T=cond_test[:, 0],
-    # extra information, ignored by train.py
+    # particle temperature over time (column 3): given to ChemKAN as an input
+    train_T_p=states_train[:, :, 3],
+    test_T_p=states_test[:, :, 3],
+    # extra information
     train_conditions=cond_train,
     test_conditions=cond_test,
     train_t_ref=tref_train,
     test_t_ref=tref_test,
-    train_gas_to_carbon=ratio_train,
-    test_gas_to_carbon=ratio_test,
 )
 print("saved", out)
