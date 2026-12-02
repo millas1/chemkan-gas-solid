@@ -97,3 +97,24 @@ would be the same straight line in dimensionless time, so the constant gas compo
 only makes sense together with the temperature change.
 
 **Next:** Add pressure (and the other conditions) as inputs to ChemKAN.
+
+## 2026-12-02
+
+**Done:**
+- Updated the coke properties from Markus (density 1200 kg/m3, porosity 30%,
+  pore size 500 nm, tortuosity 5) and added assumed thermal properties
+  (heat capacity, emissivity, initial particle temperature 300 K).
+- Data generator v2 (gas_solid/data_gen/tbm_oxidation.py):
+  - gas properties now also return thermal conductivity and heat capacity;
+  - new heating_rate function (energy balance: convection + radiation);
+  - oxidation_rate uses the gas and the particle temperature;
+  - constant gas composition; new states: X_C, O2 taken in, CO2 released, T_p;
+  - burnout at X_C = 1 handled with a solver event and a second solve (heating only);
+  - new time unit and a time grid that is denser at the start.
+- Generated tbm_oxidation_v2.npz (40 train / 10 test) and checked it
+  (balance exact, T_p from 300 K to the gas temperature).
+- Plotted all training trajectories (gas_solid/analysis/plot_data.py).
+- New training script gas_solid/training/train_v2.py: particle temperature fed in
+  from the data at every solver step, with the elemental conservation penalty.
+- Trained without penalty and with penalty (weight 1).
+- New plot script gas_solid/analysis/plot_predictions_v2.py and plotted the predictions.

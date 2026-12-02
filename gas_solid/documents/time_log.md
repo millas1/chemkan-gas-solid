@@ -18,5 +18,8 @@
 | 2026-11-20 |  0.5  | Emails with Markus (his answers, clarifications)        |
 | 2026-11-28 |  3    | Emails, k_i and alpha fixes, regenerated data, penalty  |
 |            |       | training, weight comparison, prediction plots           |
+| 2026-12-02 |  2.5  | Paper from Markus, coke properties, data generator v2   |
+|            |       | (particle heating, burnout), training with particle     |
+|            |       | temperature and penalty, plots                          |
 
-**Total:** 26.5 h of 125 h
+**Total:** 29 h of 125 h
