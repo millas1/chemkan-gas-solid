@@ -15,7 +15,7 @@ from reference_components import NormalizedDynamics, build_core
 from chemkan.solver import SolverConfig                              
 
 DATA = REPO / "gas_solid/data/generated/tbm_oxidation_v1.npz"
-RUN = REPO / "gas_solid/runs/tbm_baseline"
+RUN = REPO / "gas_solid/runs/tbm_penalty_0.001"
 NAMES = ["x_O2", "x_CO2", "X_C (carbon conversion)"]
 
 torch.set_default_dtype(torch.float64)        # same precision as in training
@@ -69,7 +69,7 @@ for row, (label, i) in enumerate(picks.items()):
         if row == 2:
             ax.set_xlabel("dimensionless time tau")
 axes[0, 0].legend()
-fig.suptitle("Baseline ChemKAN vs TBM, test particles")
+fig.suptitle(f"ChemKAN vs TBM ({RUN.name})")
 fig.tight_layout()
 
 out = RUN / "predictions.png"

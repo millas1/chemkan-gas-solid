@@ -51,3 +51,49 @@
     - O2 goes slightly negative at the end; O2 + CO2 is not conserved by ChemKAN.
     - Carbon conversion is wrong: rises then falls, even negative. Its scale varies a lot
     between particles (1e-5 to 1e-3), and ChemKAN doesn't know it is tied to the O2 rate.
+
+## 2026-11-27/28
+
+**Markus's answers (emails 20–27 Nov):**
+- Confirmed: D_eff inside the square root of the Thiele modulus; c^(1-n) in k_eff;
+  d_p = 10 mm, pore diameter 1 um, coke density 1000 kg/m3 are reasonable.
+- k_i is per m3 of particle, in kmol units.
+- alpha is the particle share of the bed volume (not the gas share); use 0.5.
+- Next step: penalize elemental conservation.
+- Later: constant gas composition, with the particle temperature changing over time, 
+  fed into training like the hydrogen case. Values for the energy balance still to be sent.
+
+**Done:**
+- Fixed k_i units: converted to mol units (x 1000^(1-n)) and multiplied by the
+  particle volume in the chemistry resistance.
+- alpha fixed at 0.5; gas volume per particle is now V_p * (1 - alpha) / alpha.
+- Regenerated the data. Cold particles are now chemistry-controlled (O2 runs out
+  sharply), hot particles boundary-layer-controlled (gradual); switch around 1000 K.
+- Saved the gas-to-carbon ratio (n_gas / n_C0) per particle for the carbon balance.
+  Check: X_C = ratio * x_CO2 holds in the data to 1e-18.
+- Wrote gas_solid/training/train_penalty.py: training loss = curve error + weight * penalty.
+  Penalty = mean squared relative violation of the O balance (O2 + CO2 = start O2)
+  and the C balance (carbon burned = CO2 formed).
+
+**Penalty weight comparison (1000 epochs):**
+
+| Weight | Train mse | Train penalty | Test mse | Test penalty |
+|---|---|---|---|---|
+| 0 (baseline) | 0.0045 | 1.62 | 0.0038 | 4.08 |
+| 0.001 | 0.0043 | 0.99 | 0.0041 | 1.82 |
+| 0.01 | 0.0077 | 0.35 | 0.0079 | 0.60 |
+| 1 | 0.088 | 0.062 | 0.057 | 0.049 |
+
+**Findings:**
+- 0.001 is best so far: same curve error as the baseline, penalty clearly lower.
+  Carbon conversion now rises and levels off (in the baseline it decreased and went negative).
+- 0.01 and higher: O2 curves become almost straight lines and go negative.
+- The carbon level is still off (too high for some particles, too low for others).
+  Reason: the final carbon conversion depends on the moles of gas, which depend on
+  the pressure, and ChemKAN only knows the temperature. No penalty weight can fix that.
+
+**Note:** with constant gas, constant size and constant temperature, every trajectory
+would be the same straight line in dimensionless time, so the constant gas composition
+only makes sense together with the temperature change.
+
+**Next:** Add pressure (and the other conditions) as inputs to ChemKAN.

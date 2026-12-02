@@ -15,5 +15,8 @@
 | 2026-11-14 |  4    | Data generator                                          |
 | 2026-11-18 |  2    | Fixed pressure units and eta formula, regenerated data, |
 |            |       | baseline training run, prediction plot, project log     |
+| 2026-11-20 |  0.5  | Emails with Markus (his answers, clarifications)        |
+| 2026-11-28 |  3    | Emails, k_i and alpha fixes, regenerated data, penalty  |
+|            |       | training, weight comparison, prediction plots           |
 
-**Total:** 23 h of 125 h
+**Total:** 26.5 h of 125 h
