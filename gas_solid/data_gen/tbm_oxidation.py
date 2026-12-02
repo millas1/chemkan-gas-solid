@@ -8,6 +8,7 @@ from pathlib import Path
 R = 8.314462618        # J/(mol K)
 M_O2 = 0.032           # kg/mol
 M_C = 0.012            # kg/mol
+SIGMA = 5.670374e-8    # W/(m2 K4), Stefan-Boltzmann constant
 
 settings = {
     # parameter ranges
@@ -37,14 +38,16 @@ settings = {
 # gas properties
 gas = ct.Solution("gri30.yaml")
 def gas_properties(T, P, x_O2, x_CO2):
-    
+
     gas.TPX = T, P, {"O2": x_O2, "CO2": x_CO2, "N2": 1 - x_O2 - x_CO2}
 
     rho = gas.density
     mu = gas.viscosity
     D_O2 = gas.mix_diff_coeffs[gas.species_index("O2")]
-    
-    return rho, mu, D_O2
+    k_gas = gas.thermal_conductivity 
+    cp_gas = gas.cp_mass
+
+    return rho, mu, D_O2, k_gas, cp_gas
 
 # beta calculation
 def boundary_layer(rho, mu, D_O2, U, d_p, alpha):
@@ -56,28 +59,49 @@ def boundary_layer(rho, mu, D_O2, U, d_p, alpha):
 
     return beta
 
-# oxygen diffusing into the pores
-def pores(T, P, x_O2, D_O2, settings):
+# how fast the particle heats up (energy balance, no heat of reaction)
+def heating_rate(T_gas, T_p, P, x_O2, x_CO2, U, alpha, settings):
 
-    # Knudsen diffusion
-    D_K = settings["d_pore"] / 3 * np.sqrt((8*R*T) / (np.pi*M_O2))
+    d_p = settings["d_p"]
+
+    # gas properties at the gas temperature
+    rho, mu, D_O2, k_gas, cp_gas = gas_properties(T_gas, P, x_O2, x_CO2)
+
+    # heat transfer coefficient: the heat counterpart of the Sherwood correlation
+    Re = rho * U * d_p / mu
+    Pr = mu * cp_gas / k_gas
+    Nu = 0.357 / (1 - alpha) * Re**0.641 * Pr**(1/3)
+    h = Nu * k_gas / d_p
+
+    # heat flowing into the particle
+    A = np.pi * d_p**2                                                 # surface, m2
+    Q_conv = h * A * (T_gas - T_p)                                     # convection, W
+    Q_rad = settings["emissivity"] * SIGMA * A * (T_gas**4 - T_p**4)   # radiation, W
+
+    # heat needed per degree: particle mass x heat capacity
+    m_p = settings["rho_coke"] * np.pi / 6 * d_p**3                    # kg
+    return (Q_conv + Q_rad) / (m_p * settings["cp_coke"])              # K/s
+
+# oxygen diffusing into the pores
+def pores(T_p, T_gas, P, x_O2, D_O2, settings): 
+
+    # Knudsen diffusion, inside the pores -> particle temperature
+    D_K = settings["d_pore"] / 3 * np.sqrt((8*R*T_p) / (np.pi*M_O2)) 
 
     # Effective diffusion: Knudsen and bulk in series, reduced by the pore structure
-    # (only the porosity share of the volume is open, and the paths are tortuous)
     D_eff = settings["porosity"] / settings["tortuosity"] / ((1/D_K) + (1/D_O2))
 
-    # Rate constant (per m3 of particle). 
-    # convert to mol units, so it fits c in mol/m3 everywhere else: factor 1000^(1-n)
+    # Rate constant (per m3 of particle, mol units) -> particle temperature
     n = settings["n_ox"]
-    k_i = settings["A_ox"] * np.exp(-settings["TA_ox"]/T) * 1000**(1 - n)
+    k_i = settings["A_ox"] * np.exp(-settings["TA_ox"]/T_p) * 1000**(1 - n)
 
-    # O2 concentration
-    c = (x_O2 * P) / (R*T)
+    # O2 concentration in the bulk gas -> gas temperature
+    c = (x_O2 * P) / (R*T_gas) 
 
     # Thiele Modulus
     phi = (settings["d_p"]/2) * np.sqrt((n+1)/2 * k_i * c**(n-1) / D_eff)
 
-    # Effectiveness factor (uses 1 - phi^2/15 for phi < 1e-3 (full formula is numerically unstable there))
+    # Effectiveness factor
     if phi < 1e-3:
         eta = 1 - phi**2 / 15
     else:
@@ -85,17 +109,18 @@ def pores(T, P, x_O2, D_O2, settings):
 
     return eta, k_i, c
 
+
 # Oxidation rate
-def oxidation_rate(T, P, x_O2, x_CO2, U, alpha, settings):
+def oxidation_rate(T_gas, T_p, P, x_O2, x_CO2, U, alpha, settings):
     n = settings["n_ox"]
     d_p = settings["d_p"]
-    rho, mu, D_O2 = gas_properties(T, P, x_O2, x_CO2)
+    rho, mu, D_O2, k_gas, cp_gas = gas_properties(T_gas, P, x_O2, x_CO2) 
     beta = boundary_layer(rho, mu, D_O2, U, d_p, alpha)
-    eta, k_i, c = pores(T, P, x_O2, D_O2, settings)
+    eta, k_i, c = pores(T_p, T_gas, P, x_O2, D_O2, settings)
 
+    V_p = np.pi/6 * d_p**3
     resistence_bl = 1/(beta*np.pi*d_p**2*c**(1-n))
-    V_p = np.pi/6 * d_p**3                    # particle volume, m3
-    resistence_chem = 1/(eta*k_i*V_p)         # k_i is per m3 of particle
+    resistence_chem = 1/(eta*k_i*V_p)
     k_eff = 1/(resistence_bl + resistence_chem)
     rate = k_eff*c**(n)
 
@@ -118,53 +143,64 @@ def amounts(T, P, alpha, settings):
 
     return n_gas, n_C
 
-# rate of change
-def rhs(t, y, T, P, U, alpha, n_gas, n_C0, settings):
+# rate of change while the particle burns
+# state: X_C, O2 taken in, CO2 released (both per mole of starting carbon), T_p
+def rhs(t, y, T_gas, P, x_O2, U, alpha, n_C0, settings):
 
-    # current state values
-    x_O2, x_CO2, x_C = y
+    X_C, O2_in, CO2_out, T_p = y
 
-    # if oxygen is used up, nothing changes anymore
-    if x_O2 < 1e-10:
-        return [0.0,0.0,0.0]
+    # how fast the particle heats up; the gas stays constant, so no CO2 in it
+    dT_p = heating_rate(T_gas, T_p, P, x_O2, 0.0, U, alpha, settings)
 
-    # consumption per second right now
-    rate = oxidation_rate(T, P, x_O2, x_CO2, U, alpha, settings)
+    # burning rate at the particle's temperature, mol/s
+    rate = oxidation_rate(T_gas, T_p, P, x_O2, 0.0, U, alpha, settings)
 
-    # how fast each state changes
-    dx_O2 = -rate / n_gas       # O2 is used up therefore -rate
-    dx_CO2 = rate / n_gas
-    dX_C = rate / n_C0
+    # each burned carbon atom takes one O2 and releases one CO2
+    return [rate / n_C0, rate / n_C0, rate / n_C0, dT_p]
 
-    return [dx_O2, dx_CO2, dX_C]
 
-# one particle over time
-def simulate(T, P, x_O2_0, U, alpha, tau, settings):
+# rate of change after burnout: no more burning, only heating
+def rhs_burned_out(t, y, T_gas, P, x_O2, U, alpha, n_C0, settings):
+    dT_p = heating_rate(T_gas, y[3], P, x_O2, 0.0, U, alpha, settings)
+    return [0.0, 0.0, 0.0, dT_p]
 
-    # how much gas and carbon there is
-    n_gas, n_C0 = amounts(T, P, alpha, settings)
 
-    # this particle's time unit
-    rate0 = oxidation_rate(T,P,x_O2_0,0.0,U,alpha,settings)
-    t_ref = x_O2_0*n_gas / rate0
-    # turn into real time
-    t = tau *t_ref
+# event: crosses zero when all carbon has burned (X_C = 1), so the solver stops there
+def burned_out(t, y, *args):
+    return y[0] - 1.0
+burned_out.terminal = True     # stop the solver at this point
+burned_out.direction = 1       # only when X_C goes up through 1
 
-    # the starting state
-    y0 = [x_O2_0, 0.0, 0.0]
+# one particle over time, on a dimensionless time grid tau
+def simulate(T_gas, P, x_O2, U, alpha, tau, settings):
 
-    # step forward
-    sol = solve_ivp(
-        rhs,                                            # the ROC function
-        (t[0], t[-1]),                                  # start and end time
-        y0,                                             # starting state
-        t_eval=t,                                       # the times for results
-        args=(T, P, U, alpha, n_gas, n_C0, settings),   # the fixed conditions, passed on to rhs
-        method="LSODA",                                 # a solver that handles fast and slow changes
-        rtol=1e-8, atol=1e-12,                          # tol
-    )
+    # moles of carbon at the start
+    _, n_C0 = amounts(T_gas, P, alpha, settings)
 
-    return sol.y.T, t_ref
+    # this particle's time unit: time to burn all carbon if it were already at gas temperature
+    rate_hot = oxidation_rate(T_gas, T_gas, P, x_O2, 0.0, U, alpha, settings)
+    t_ref = n_C0 / rate_hot
+    t = tau * t_ref
+
+    args = (T_gas, P, x_O2, U, alpha, n_C0, settings)
+
+    # phase 1: burning and heating, until all carbon is gone
+    y0 = [0.0, 0.0, 0.0, settings["T_p0"]]
+    sol = solve_ivp(rhs, (t[0], t[-1]), y0, t_eval=t, args=args, events=burned_out,
+                    method="LSODA", rtol=1e-8, atol=1e-10)
+    states = sol.y.T
+
+    # phase 2: if it burned out before the end, continue with heating only
+    remaining = t[len(sol.t):]                    # time points phase 1 didn't reach
+    if len(remaining) > 0:
+        t_burnout = sol.t_events[0][0]            # when X_C reached 1
+        y_burnout = sol.y_events[0][0].copy()     # the state at that moment
+        y_burnout[:3] = 1.0                       # exactly 1, not 0.9999999
+        sol2 = solve_ivp(rhs_burned_out, (t_burnout, t[-1]), y_burnout, t_eval=remaining,
+                         args=args, method="LSODA", rtol=1e-8, atol=1e-10)
+        states = np.vstack([states, sol2.y.T])    # glue both phases together
+
+    return states, t_ref
 
 # random sets of conditions from the ranges in settings
 def sample_conditions(n, rng, settings):
