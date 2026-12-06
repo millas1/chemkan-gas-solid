@@ -9,11 +9,12 @@ import torch
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "gas_solid" / "training"))
-from train_v2 import ObservedTemperatureDynamics, predict, load_npz, build_core   # noqa: E402
-from chemkan.solver import SolverConfig                                          # noqa: E402
+from train_v2 import (ObservedTemperatureDynamics, predict, load_npz,    
+                      build_core_with_inputs)
+from chemkan.solver import SolverConfig                                       
 
 DATA = REPO / "gas_solid/data/generated/tbm_oxidation_v2.npz"
-RUN = REPO / "gas_solid/runs/v2_penalty_1"
+RUN = REPO / "gas_solid/runs/v2_theta_gate_1"
 NAMES = ["X_C (carbon conversion)", "O2 taken in", "CO2 released"]
 
 torch.set_default_dtype(torch.float64)
@@ -22,18 +23,28 @@ torch.set_default_dtype(torch.float64)
 ckpt = torch.load(RUN / "chemkan_kinetic.pt", weights_only=False)
 s = ckpt["settings"]
 
-# data, scaled as in training; test temperatures scaled with the training min/max
+# data, scaled exactly as in training
 data = load_npz(DATA)
 t, m = data["t"], data["m"]
 d = np.load(DATA)
 T_gas = d["test_T"]
 Tp = torch.as_tensor(d["test_T_p"])
-T_hat = (Tp - ckpt["Tp_min"]) / (ckpt["Tp_max"] - ckpt["Tp_min"])
+
+if s.get("temp_input", "T_p") == "theta":
+    T_hat = (Tp - Tp[:, :1]) / (torch.as_tensor(T_gas)[:, None] - Tp[:, :1])
+else:
+    T_hat = (Tp - ckpt["Tp_min"]) / (ckpt["Tp_max"] - ckpt["Tp_min"])
+
+cols = ckpt.get("cols", [])
+cond = torch.as_tensor(d["test_conditions"][:, cols])
+if cols:
+    cond = (cond - ckpt["c_min"]) / (ckpt["c_max"] - ckpt["c_min"])
 
 # rebuild the model with the trained knobs
-core = build_core(s["hidden"], species_dim=m)
+core = build_core_with_inputs(s["hidden"], m, n_inputs=m + 1 + len(cols))
 core.load_state_dict(ckpt["model_state"])
-dyn = ObservedTemperatureDynamics(core, t, T_hat, s["rhs_divisor"])
+dyn = ObservedTemperatureDynamics(core, t, T_hat, cond, s["rhs_divisor"],
+                                  gate=s.get("gate", False))
 solver = SolverConfig(method="tsit5", rtol=s["rtol"], atol=s["atol"],
                       sensitivity="direct_autograd")
 

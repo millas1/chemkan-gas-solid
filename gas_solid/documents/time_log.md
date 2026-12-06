@@ -21,5 +21,7 @@
 | 2026-12-02 |  2.5  | Paper from Markus, coke properties, data generator v2   |
 |            |       | (particle heating, burnout), training with particle     |
 |            |       | temperature and penalty, plots                          |
+| 2026-12-06 | 3     | Conditions and θ inputs, burnout switch, plot fix,      |
+|            |       | training runs                                           |
 
-**Total:** 29 h of 125 h
+**Total: 32 h of 125 h**

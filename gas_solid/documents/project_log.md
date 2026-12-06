@@ -118,3 +118,17 @@ only makes sense together with the temperature change.
   from the data at every solver step, with the elemental conservation penalty.
 - Trained without penalty and with penalty (weight 1).
 - New plot script gas_solid/analysis/plot_predictions_v2.py and plotted the predictions.
+
+## 2026-12-06
+
+- Added an option in `train_v2.py` to give the constant conditions (gas temperature,
+  pressure, O2 fraction, velocity) to the model as extra inputs, and trained with it
+  (`v2_inputs_penalty_1`).
+- Added an option to use the heating progress θ = (T_p − T_p0)/(T_gas − T_p0) as the
+  temperature input instead of the scaled particle temperature, and trained with it
+  (`v2_theta_penalty_1`).
+- Added an optional smooth switch that multiplies the rates and stops the reaction
+  when the carbon is used up (X_C → 1), and trained with it (`v2_theta_gate_1`).
+- Updated `plot_predictions_v2.py` to handle the new options, and plotted the runs.
+- Fixed a bug in `plot_predictions_v2.py`: it did not read the temperature input
+  setting from the saved run, so θ runs were plotted with the wrong input.
